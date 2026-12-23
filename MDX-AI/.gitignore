@@ -1,0 +1,16 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Signing material
+*.jks
+*.keystore
