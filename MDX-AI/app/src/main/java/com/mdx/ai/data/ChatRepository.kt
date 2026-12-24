@@ -13,20 +13,44 @@ class ChatRepository(
     }
 
     suspend fun loadMemory(): List<MemoryFact> = memoryDao.latest(100)
+
     suspend fun addMemory(fact: String) {
         val clean = fact.trim()
-        require(clean.length in 2..500) { "يجب أن تكون المعلومة بين حرفين و500 حرف." }
+        require(clean.length in 2..500) { "الذاكرة خاصها جملة بين 2 و500 حرف." }
         memoryDao.add(MemoryFact(fact = clean))
     }
+
     suspend fun deleteMemory(id: Long) = memoryDao.delete(id)
     suspend fun clearMemory() = memoryDao.clear()
 
-    suspend fun reply(history: List<ChatMessage>, persona: String, memoryConsent: Boolean): String {
-        require(history.isNotEmpty()) { "لا توجد رسالة لإرسالها" }
+    /**
+     * Sends the conversation to the AI server. Only [relevantItems] are attached (never the whole log).
+     * Personal facts go only when [memoryConsent] is true. The server keeps the API key.
+     */
+    suspend fun requestAi(
+        history: List<ChatMessage>,
+        persona: String,
+        memoryConsent: Boolean,
+        relevantItems: List<ItemPayload>,
+        nowIso: String,
+        timezone: String
+    ): ChatResponse {
+        require(history.isNotEmpty()) { "ما كاينش سؤال." }
         val facts = if (memoryConsent) memoryDao.latest(30).map { it.fact } else emptyList()
-        val payload = history.takeLast(40).map { ChatMessageDto(it.role, it.content) }
-        return api.sendMessage(ChatRequest(payload, persona, memoryConsent, facts)).reply
-            .trim().also { require(it.isNotEmpty()) { "وصل رد فارغ من الخادم" } }
+        val payload = history.takeLast(24).map {
+            ChatMessageDto(it.role, it.content.take(4000))
+        }
+        return api.sendMessage(
+            ChatRequest(
+                messages = payload,
+                persona = persona,
+                memoryConsent = memoryConsent,
+                memoryFacts = facts,
+                items = relevantItems.take(30),
+                now = nowIso,
+                timezone = timezone
+            )
+        )
     }
 
     suspend fun clear() = dao.clear()

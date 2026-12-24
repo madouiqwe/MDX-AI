@@ -22,10 +22,16 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v4.0.4
       - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: App unit tests
+        working-directory: MDX-AI
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
       - name: Build debug APK
         working-directory: MDX-AI
         run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Server tests
+        working-directory: MDX-AI
+        run: ./gradlew --no-daemon -p server test
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

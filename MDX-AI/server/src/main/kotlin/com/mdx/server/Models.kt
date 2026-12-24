@@ -1,0 +1,90 @@
+package com.mdx.server
+
+import kotlinx.serialization.Serializable
+
+/** One chat message exchanged with the app (same shape as the Android client). */
+@Serializable
+data class Message(val role: String, val content: String)
+
+/** Relevant tracked item sent by the app. Unrelated items are never sent. */
+@Serializable
+data class ItemPayload(
+    val name: String,
+    val quantity: Double? = null,
+    val unit: String = "",
+    val supplier: String? = null,
+    val priority: String = "normal",
+    val status: String = "ناقص",
+    val usualQuantity: Double? = null,
+    val usualUnit: String = "",
+    val aliases: List<String> = emptyList(),
+    val lastBoughtAt: Long? = null,
+    val lastNeededAt: Long? = null,
+    val shortageCount: Int = 0
+)
+
+/** POST /v1/chat request body. */
+@Serializable
+data class ChatRequest(
+    val messages: List<Message>,
+    val persona: String = "worker",
+    val memoryConsent: Boolean = false,
+    val memoryFacts: List<String> = emptyList(),
+    val items: List<ItemPayload> = emptyList(),
+    val now: String = "",
+    val timezone: String = ""
+)
+
+/**
+ * Action returned to the app. The app validates and executes every action locally,
+ * so the server never claims an operation that the phone did not really apply.
+ */
+@Serializable
+data class ApiAction(
+    val type: String,
+    val name: String? = null,
+    val quantity: Double? = null,
+    val unit: String? = null,
+    val supplier: String? = null,
+    val priority: String? = null,
+    val status: String? = null,
+    val usualQuantity: Double? = null,
+    val usualUnit: String? = null,
+    val aliases: List<String>? = null,
+    val text: String? = null,
+    val triggerAt: Long? = null,
+    val repeat: String? = null
+)
+
+/** POST /v1/chat response body: a short reply plus validated actions. */
+@Serializable
+data class ChatResponse(val reply: String, val actions: List<ApiAction> = emptyList())
+
+@Serializable
+data class ApiError(val error: String)
+
+@Serializable
+data class Health(val status: String, val service: String)
+
+// ------------------------------------------------------- OpenAI-compatible DTOs
+
+@Serializable
+data class ProviderRequest(
+    val model: String,
+    val messages: List<Message>,
+    val temperature: Double = 0.2,
+    val max_tokens: Int = 800,
+    val response_format: ResponseFormat? = null
+)
+
+@Serializable
+data class ResponseFormat(val type: String)
+
+@Serializable
+data class ProviderMessage(val role: String? = null, val content: String? = null)
+
+@Serializable
+data class ProviderChoice(val message: ProviderMessage? = null)
+
+@Serializable
+data class ProviderResult(val choices: List<ProviderChoice> = emptyList())

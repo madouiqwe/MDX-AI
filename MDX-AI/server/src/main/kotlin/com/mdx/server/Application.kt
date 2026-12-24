@@ -1,83 +1,132 @@
 package com.mdx.server
 
-import io.ktor.server.application.*
-import io.ktor.server.engine.*
-import io.ktor.server.netty.*
-import io.ktor.server.plugins.contentnegotiation.*
-import io.ktor.serialization.kotlinx.json.*
-import io.ktor.server.routing.*
-import io.ktor.server.request.*
-import io.ktor.server.response.*
-import io.ktor.http.*
-import io.ktor.client.*
-import io.ktor.client.engine.cio.*
-import io.ktor.client.plugins.contentnegotiation.*
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
-import kotlinx.serialization.Serializable
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopped
+import io.ktor.server.application.install
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.contentType
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 
-@Serializable data class Message(val role: String, val content: String)
-@Serializable data class ChatRequest(
-    val messages: List<Message>,
-    val persona: String = "comprehensive",
-    val memoryConsent: Boolean = false,
-    val memoryFacts: List<String> = emptyList()
-)
-@Serializable data class ChatResponse(val reply: String)
-@Serializable data class ProviderRequest(val model: String, val messages: List<Message>)
-@Serializable data class ProviderChoice(val message: Message)
-@Serializable data class ProviderResult(val choices: List<ProviderChoice>)
+/** Runtime configuration, read from environment variables (.env is loaded by the process runner). */
+data class ServerConfig(
+    val apiKey: String?,
+    val baseUrl: String,
+    val model: String,
+    val port: Int,
+    val jsonMode: Boolean = true
+) {
+    val isConfigured: Boolean get() = !apiKey.isNullOrBlank()
 
-fun main() {
-    val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
-    embeddedServer(Netty, port = port, host = "0.0.0.0") { mdxModule() }.start(wait = true)
+    companion object {
+        fun fromEnv(env: (String) -> String? = DotEnv::get): ServerConfig = ServerConfig(
+            apiKey = env("AI_API_KEY")?.trim()?.ifEmpty { null },
+            baseUrl = env("AI_BASE_URL")?.trim()?.ifEmpty { null } ?: "https://api.openai.com/v1",
+            model = env("AI_MODEL")?.trim()?.ifEmpty { null } ?: "gpt-4o-mini",
+            port = env("PORT")?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8080,
+            jsonMode = env("AI_JSON_MODE")?.trim()?.lowercase() != "false"
+        )
+    }
 }
 
-fun Application.mdxModule() {
-    install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; isLenient = true }) }
-    val apiKey = System.getenv("AI_API_KEY")
-    val baseUrl = (System.getenv("AI_BASE_URL") ?: "https://api.openai.com/v1").trimEnd('/')
-    val model = System.getenv("AI_MODEL") ?: "gpt-4o-mini"
-    val client = HttpClient(CIO) { install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) { json() } }
+private val apiJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+    explicitNulls = false
+    // The app contract requires both "reply" and "actions" in every response.
+    encodeDefaults = true
+}
+
+fun main() {
+    val config = ServerConfig.fromEnv()
+    embeddedServer(Netty, port = config.port, host = "0.0.0.0") {
+        mdxModule(config)
+    }.start(wait = true)
+}
+
+/**
+ * The whole HTTP surface of the MDX backend:
+ *  - GET  /health   simple liveness probe
+ *  - POST /v1/chat  {messages, persona, memoryConsent, memoryFacts, items, now, timezone}
+ *                   -> {reply, actions:[...]}
+ *
+ * The API key stays in this process; the app never sees it.
+ * The model reply is parsed into validated actions; the app validates and executes them locally.
+ */
+fun Application.mdxModule(
+    config: ServerConfig = ServerConfig.fromEnv(),
+    provider: AiProvider? = null,
+    nowMillis: () -> Long = { System.currentTimeMillis() }
+) {
+    install(ContentNegotiation) { json(apiJson) }
+
+    var ownedClient: io.ktor.client.HttpClient? = null
+    val ai: AiProvider? = provider ?: if (config.isConfigured) {
+        val client = OpenAiCompatibleProvider.createClient()
+        ownedClient = client
+        OpenAiCompatibleProvider(
+            apiKey = config.apiKey!!,
+            baseUrl = config.baseUrl,
+            model = config.model,
+            client = client,
+            jsonMode = config.jsonMode
+        )
+    } else {
+        null
+    }
+    monitor.subscribe(ApplicationStopped) { ownedClient?.close() }
 
     routing {
-        get("/health") { call.respond(mapOf("status" to "ok", "service" to "mdx-v3")) }
+        get("/health") {
+            call.respond(Health(status = "ok", service = "mdx-v3"))
+        }
+
         post("/v1/chat") {
-            if (apiKey.isNullOrBlank()) {
-                call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "AI provider is not configured")); return@post
+            val engine = ai
+            if (engine == null) {
+                call.respond(HttpStatusCode.ServiceUnavailable, ApiError("AI provider is not configured"))
+                return@post
             }
-            val request = call.receive<ChatRequest>()
-            if (request.messages.isEmpty() || request.messages.size > 40 ||
-                request.messages.any { it.content.length > 12000 || it.role !in setOf("user", "assistant") } ||
-                request.memoryFacts.size > 30 || request.memoryFacts.any { it.length > 500 }) {
-                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid conversation payload")); return@post
+            if (!call.request.contentType().match(ContentType.Application.Json)) {
+                call.respond(HttpStatusCode.BadRequest, ApiError("Use Content-Type: application/json"))
+                return@post
             }
-            val personaInstruction = "كن مساعداً شخصياً شاملاً: ساعد في التعلم والتخطيط والكتابة والتنظيم والبحث والبرمجة، واسأل للتوضيح عند الحاجة. " +
-                "تحدث طبيعياً وبوضوح، ولا تدّع أنك إنسان أو تملك مشاعر أو تجارب شخصية."
-            val approvedFacts = if (request.memoryConsent) request.memoryFacts else emptyList()
-            val memoryInstruction = if (approvedFacts.isNotEmpty())
-                "يمكنك استخدام الحقائق التالية التي أضافها المستخدم بنفسه ووافق على استخدامها لتخصيص الردود: " +
-                    approvedFacts.joinToString("؛ ") + ". لا تستنتج حقائق شخصية جديدة ولا تكشفها إلا عند صلتها بطلب المستخدم."
-            else
-                "لا توجد ذاكرة شخصية مصرح باستخدامها. لا تدّع تذكر معلومات شخصية سابقة."
-            try {
-                val messages = listOf(Message("system", "$personaInstruction $memoryInstruction أجب بلغة المستخدم مع احترام الخصوصية والسلامة.")) + request.messages
-                val response = client.post("$baseUrl/chat/completions") {
-                    contentType(ContentType.Application.Json)
-                    header(HttpHeaders.Authorization, "Bearer $apiKey")
-                    setBody(ProviderRequest(model, messages))
-                }
-                if (!response.status.isSuccess()) {
-                    call.respond(HttpStatusCode.BadGateway, mapOf("error" to "AI provider request failed")); return@post
-                }
-                val result = Json { ignoreUnknownKeys = true }.decodeFromString<ProviderResult>(response.bodyAsText())
-                val answer = result.choices.firstOrNull()?.message?.content
-                if (answer.isNullOrBlank()) call.respond(HttpStatusCode.BadGateway, mapOf("error" to "AI provider returned an empty response"))
-                else call.respond(ChatResponse(answer))
+            val request = try {
+                call.receive<ChatRequest>()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                call.respond(HttpStatusCode.BadGateway, mapOf("error" to "Unable to reach AI provider"))
+                call.respond(HttpStatusCode.BadRequest, ApiError("Invalid request body"))
+                return@post
             }
+            Validation.validate(request)?.let { error ->
+                call.respond(HttpStatusCode.BadRequest, ApiError(error))
+                return@post
+            }
+
+            val zone = TimeSupport.resolveZone(request.timezone)
+            val now = TimeSupport.resolveNow(request.now, zone, nowMillis())
+
+            val content = try {
+                engine.complete(MdxPrompt.build(request, now, zone))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                call.respond(HttpStatusCode.BadGateway, ApiError("AI provider request failed"))
+                return@post
+            }
+
+            call.respond(ReplyParser.parse(content, now, zone))
         }
     }
 }
