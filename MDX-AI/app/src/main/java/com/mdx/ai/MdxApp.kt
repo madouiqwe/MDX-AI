@@ -8,6 +8,7 @@ import com.mdx.ai.data.ChatDatabase
 import com.mdx.ai.data.ChatRepository
 import com.mdx.ai.data.GoodsRepository
 import com.mdx.ai.data.PersonaPreferences
+import com.mdx.ai.data.VisionRepository
 import com.mdx.ai.reminders.Notifications
 import com.mdx.ai.reminders.ReminderScheduler
 import okhttp3.OkHttpClient
@@ -55,4 +56,21 @@ class AppContainer(context: Context) {
     val chatRepository = ChatRepository(chatApi, db.messages(), db.memory())
     val goodsRepository = GoodsRepository(db)
     val reminderScheduler = ReminderScheduler(appContext, prefs, goodsRepository)
+
+    // Vision calls carry photos (base64) and need longer timeouts.
+    private val visionOkHttp = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val visionRetrofit = Retrofit.Builder()
+        .baseUrl(BuildConfig.BASE_URL)
+        .client(visionOkHttp)
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+
+    val visionApi: ChatApi = ChatApi.create(visionRetrofit)
+    val visionRepository = VisionRepository(visionApi)
 }

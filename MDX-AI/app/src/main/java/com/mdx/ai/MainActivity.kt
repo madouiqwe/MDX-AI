@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -29,10 +30,12 @@ import com.mdx.ai.reminders.Notifications
 import com.mdx.ai.ui.MdxAppRoot
 import com.mdx.ai.ui.MdxTheme
 import com.mdx.ai.ui.PendingRestoreInfo
+import com.mdx.ai.vision.BasketImages
 import com.mdx.ai.voice.MdxSpeech
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,6 +68,22 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importFrom(uri)
     }
 
+    private val takePictureLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        // With an input Uri the contract returns whether the photo was taken; the file was written by the camera.
+        if (taken) {
+            pendingBasketPhotoPath?.let { path ->
+                vm.onBasketPhoto(path)
+                pendingBasketPhotoPath = null
+            }
+        }
+    }
+
+    private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pickGalleryPhoto(uri)
+    }
+
+    private var pendingBasketPhotoPath: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -91,7 +110,7 @@ class MainActivity : ComponentActivity() {
             MdxTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     val startTab = remember {
-                        if (intent?.getStringExtra(Notifications.EXTRA_OPEN_TAB) == "missing") 1 else 0
+                        if (intent?.getStringExtra(Notifications.EXTRA_OPEN_TAB) == "missing") 2 else 0
                     }
                     MdxAppRoot(
                         vm = vm,
@@ -108,7 +127,9 @@ class MainActivity : ComponentActivity() {
                         onOpenExactAlarmSettings = { openExactAlarmSettings() },
                         onOpenBatterySettings = { openBatterySettings() },
                         onExportBackup = { exportLauncher.launch("mdx-backup-${backupStamp()}.json") },
-                        onImportBackup = { importLauncher.launch(arrayOf("*/*")) }
+                        onImportBackup = { importLauncher.launch(arrayOf("*/*")) },
+                        onTakePhoto = ::takeBasketPhoto,
+                        onPickPhoto = ::openGalleryPicker
                     )
                     LaunchedEffect(Unit) { maybeAskNotificationsOnce() }
                 }
@@ -213,6 +234,40 @@ class MainActivity : ComponentActivity() {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
             )
         }.onFailure { toast("ما قدرتش نفتح الإعدادات.") }
+    }
+
+    // ------------------------------------------------------------- photo basket
+
+    private fun takeBasketPhoto() {
+        val name = "basket_capture_${System.currentTimeMillis()}.jpg"
+        val file = File(cacheDir, "captures/$name")
+        file.parentFile?.mkdirs()
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        pendingBasketPhotoPath = file.absolutePath
+        takePictureLauncher.launch(uri)
+    }
+
+    private fun openGalleryPicker() {
+        pickImageLauncher.launch("image/*")
+    }
+
+    private fun pickGalleryPhoto(uri: Uri) {
+        val path = copyGalleryImage(uri) ?: return
+        vm.onBasketPhoto(path)
+    }
+
+    private fun copyGalleryImage(uri: Uri): String? {
+        return try {
+            val bitmap = BasketImages.prepare(uri, contentResolver) ?: return null
+            val bytes = BasketImages.compress(bitmap)
+            val name = "basket_gallery_${System.currentTimeMillis()}.jpg"
+            val file = File(cacheDir, "captures/$name")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { it.write(bytes) }
+            file.absolutePath
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // ------------------------------------------------------ backup / restore

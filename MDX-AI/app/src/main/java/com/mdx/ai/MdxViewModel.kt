@@ -14,8 +14,11 @@ import com.mdx.ai.data.ReminderEntity
 import com.mdx.ai.data.ReminderRepeat
 import com.mdx.ai.data.RestoreReport
 import com.mdx.ai.data.ApiAction
+import com.mdx.ai.data.VisionRequest
 import com.mdx.ai.domain.ArabicText
 import com.mdx.ai.domain.BackupCodec
+import com.mdx.ai.domain.BasketDraft
+import com.mdx.ai.domain.BasketMapper
 import com.mdx.ai.domain.ClarifyKind
 import com.mdx.ai.domain.GoodsBackup
 import com.mdx.ai.domain.LocalCommandParser
@@ -24,6 +27,7 @@ import com.mdx.ai.domain.ParsedCommand
 import com.mdx.ai.domain.ReminderPlanner
 import com.mdx.ai.domain.ReminderTimeParser
 import com.mdx.ai.domain.ReplyFormatter
+import com.mdx.ai.vision.BasketImages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,13 +64,21 @@ data class MdxUiState(
     val memoryConsent: Boolean = false,
     val voiceEnabled: Boolean = true,
     val summarySlots: List<SummarySlotConfig> = emptyList(),
-    val notice: String? = null
+    val notice: String? = null,
+    val basketPhotoPath: String? = null,
+    val basketDrafts: List<BasketDraft> = emptyList(),
+    val basketBusy: Boolean = false,
+    val basketReply: String? = null,
+    val basketError: String? = null,
+    val basketReminderText: String? = null,
+    val basketNote: String = ""
 ) {
     val needed: List<ItemEntity> get() = items.filter { it.status == ItemStatus.NEEDED }
     val urgent: List<ItemEntity> get() = needed.filter { it.priority > 0 }
     val normal: List<ItemEntity> get() = needed.filter { it.priority <= 0 }
     val ordered: List<ItemEntity> get() = items.filter { it.status == ItemStatus.ORDERED }
     val available: List<ItemEntity> get() = items.filter { it.status == ItemStatus.AVAILABLE }
+    val basketPending: Boolean get() = basketDrafts.isNotEmpty()
 }
 
 /**
@@ -82,6 +94,9 @@ class MdxViewModel(application: Application) : AndroidViewModel(application) {
     private val chat = container.chatRepository
     private val prefs = container.prefs
     private val scheduler = container.reminderScheduler
+
+    /** Bumped when the basket is cleared, to invalidate in-flight photo recognition. */
+    private var basketGeneration = 0
 
     private val _state = MutableStateFlow(MdxUiState())
     val state: StateFlow<MdxUiState> = _state.asStateFlow()
@@ -690,6 +705,155 @@ class MdxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun shareText(): String = ReplyFormatter.shareText(_state.value.items)
+
+    // --------------------------------------------------------------- photo basket
+
+    fun onBasketPhoto(path: String?) {
+        _state.update { it.copy(basketPhotoPath = path) }
+    }
+
+    fun updateBasketNote(note: String) {
+        _state.update { it.copy(basketNote = note.trim()) }
+    }
+
+    fun addBasketDraft(draft: BasketDraft) {
+        _state.update { it.copy(basketDrafts = it.basketDrafts + draft) }
+    }
+
+    fun updateBasketDraft(originalName: String, draft: BasketDraft) {
+        _state.update {
+            it.copy(basketDrafts = it.basketDrafts.map { existing -> if (existing.name == originalName) draft else existing })
+        }
+    }
+
+    fun removeBasketDraft(name: String) {
+        _state.update { it.copy(basketDrafts = it.basketDrafts.filter { d -> d.name != name }) }
+    }
+
+    fun updateBasketReminderText(text: String) {
+        _state.update { it.copy(basketReminderText = text) }
+    }
+
+    fun clearBasket() {
+        basketGeneration++
+        _state.update {
+            it.copy(
+                basketPhotoPath = null,
+                basketDrafts = emptyList(),
+                basketReply = null,
+                basketReminderText = null,
+                basketNote = ""
+            )
+        }
+    }
+
+    fun dismissBasketError() {
+        _state.update { it.copy(basketError = null) }
+    }
+
+    /** Sends the staged photo to the server for recognition; only "add" actions become drafts. */
+    fun recognizeBasketPhoto() {
+        val path = _state.value.basketPhotoPath ?: return
+        val generation = basketGeneration
+        viewModelScope.launch {
+            val request = buildVisionRequest(path)
+            if (request == null) {
+                _state.update { it.copy(basketError = "ما قدرتش نقرا الصورة.") }
+                return@launch
+            }
+            _state.update { it.copy(basketBusy = true, basketError = null) }
+            val response = try {
+                container.visionRepository.recognizePhoto(request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(basketBusy = false, basketError = "ما قدرتش نوصل للسيرفر.") }
+                return@launch
+            }
+            if (generation != basketGeneration) return@launch
+            val drafts = BasketMapper.fromActions(response.actions.orEmpty())
+            val reminderText = response.reminderText?.trim()?.takeIf { it.isNotEmpty() }
+                ?: BasketMapper.reminderMessage(drafts)
+            _state.update {
+                it.copy(
+                    basketDrafts = drafts,
+                    basketBusy = false,
+                    basketReply = response.reply,
+                    basketReminderText = reminderText,
+                    basketError = null
+                )
+            }
+        }
+    }
+
+    /** Adds every staged draft to the missing list (existing items are updated, not duplicated). */
+    fun commitBasket() {
+        val drafts = _state.value.basketDrafts
+        if (drafts.isEmpty()) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            for (draft in drafts) {
+                goods.addOrBringNeeded(draft.name, draft.quantity, draft.unit, draft.priority, now)
+            }
+            _state.update { it.copy(basketDrafts = emptyList()) }
+            notice("زيدت ${drafts.size} للناقص.")
+        }
+    }
+
+    /** Saves the basket reminder: the message from the model (or built from the drafts) with a chosen time. */
+    fun saveBasketReminder(triggerAt: Long, repeatRule: String = ReminderRepeat.NONE) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            if (triggerAt <= now || triggerAt > now + MAX_REMINDER_AHEAD_MILLIS) {
+                notice("وقت التذكير ماشي صحيح.")
+                return@launch
+            }
+            val text = _state.value.basketReminderText?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: BasketMapper.reminderMessage(_state.value.basketDrafts)
+                ?: "تذكير"
+            val reminder = goods.addReminder(text, triggerAt, repeatRule, null, now)
+            scheduler.scheduleReminder(reminder)
+            notice("سجّلت التذكير.")
+        }
+    }
+
+    private suspend fun buildVisionRequest(path: String): VisionRequest? {
+        val bytes = runCatching { java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(path)) }.getOrNull()
+            ?: return null
+        val bitmap = BasketImages.prepareBytes(bytes) ?: return null
+        val imageBytes = BasketImages.compress(bitmap)
+        val imageBase64 = BasketImages.toBase64(imageBytes)
+        val zone = ZoneId.systemDefault()
+        val nowIso = OffsetDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        val items = goods.allItems().map { it.toItemPayload() }
+        return VisionRequest(
+            imageBase64 = imageBase64,
+            mime = "image/jpeg",
+            note = _state.value.basketNote,
+            items = items,
+            now = nowIso,
+            timezone = zone.id
+        )
+    }
+
+    private suspend fun ItemEntity.toItemPayload(): ItemPayload {
+        val now = System.currentTimeMillis()
+        return ItemPayload(
+            name = name,
+            quantity = quantity,
+            unit = unit,
+            supplier = supplier,
+            priority = if (priority > 0) "urgent" else "normal",
+            status = status,
+            usualQuantity = usualQuantity,
+            usualUnit = usualUnit,
+            aliases = ArabicText.aliasList(aliases),
+            lastBoughtAt = lastBoughtAt,
+            lastNeededAt = lastNeededAt,
+            shortageCount = goods.shortageCountSince(id, now - WINDOW_30_DAYS)
+        )
+    }
 
     // ------------------------------------------------------- memory (personal)
 

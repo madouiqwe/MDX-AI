@@ -36,22 +36,7 @@ object MdxPrompt {
         val timezone = zone.id
         val isoNow = request.now.trim().ifEmpty { localNow }
 
-        val items = request.items.map { item ->
-            PromptItem(
-                name = item.name,
-                quantity = item.quantity,
-                unit = item.unit,
-                supplier = item.supplier,
-                priority = item.priority,
-                status = item.status,
-                usualQuantity = item.usualQuantity,
-                usualUnit = item.usualUnit,
-                aliases = item.aliases,
-                lastBoughtAt = item.lastBoughtAt?.let { TimeSupport.localText(it, zone) },
-                lastNeededAt = item.lastNeededAt?.let { TimeSupport.localText(it, zone) },
-                shortageCount30d = item.shortageCount
-            )
-        }
+        val items = promptItems(request.items, zone)
         val itemsBlock = if (items.isEmpty()) {
             "[] (ما لقيتش حتى سلعة مطابقة لهاد الرسالة في قائمة المستخدم)"
         } else {
@@ -119,9 +104,84 @@ object MdxPrompt {
             """.trimIndent()
     }
 
+    /** Maps tracked items for the prompt, formatting timestamps against the zone. */
+    private fun promptItems(items: List<ItemPayload>, zone: ZoneId): List<PromptItem> {
+        return items.map { item ->
+            PromptItem(
+                name = item.name,
+                quantity = item.quantity,
+                unit = item.unit,
+                supplier = item.supplier,
+                priority = item.priority,
+                status = item.status,
+                usualQuantity = item.usualQuantity,
+                usualUnit = item.usualUnit,
+                aliases = item.aliases,
+                lastBoughtAt = item.lastBoughtAt?.let { TimeSupport.localText(it, zone) },
+                lastNeededAt = item.lastNeededAt?.let { TimeSupport.localText(it, zone) },
+                shortageCount30d = item.shortageCount
+            )
+        }
+    }
+
     /** System prompt + the conversation history, ready for the provider. */
     fun build(request: ChatRequest, nowMillis: Long, zone: ZoneId): List<Message> {
         val system = Message("system", systemPrompt(request, nowMillis, zone))
         return listOf(system) + request.messages.map { Message(it.role, it.content) }
+    }
+
+    // --------------------------------------------------------------- vision (photo) prompt
+
+    fun visionSystemPrompt(request: VisionRequest, nowMillis: Long, zone: ZoneId): String {
+        val localNow = TimeSupport.localText(nowMillis, zone)
+        val weekday = TimeSupport.weekdayAr(nowMillis, zone)
+        val offset = TimeSupport.offsetText(nowMillis, zone)
+        val isoNow = request.now.trim().ifEmpty { localNow }
+        return """
+            أنت "MDX"، مساعد فحص الصور.
+            - اسم فقط السلع اللي شوفتها فعلياً في الصورة.
+            - ممنوع تخترع سلعة غير ظاهرة في الصورة؛ إذا ما شوفتي أي سلعة، actions = [].
+            - أجب بـ JSON فقط بهذا الشكل:
+            {"reply":"...","actions":[{"type":"add","name":"..."}],"reminderText":"..."}
+            - actions: فقط type "add" مع name حقيقي للسلعة اللي شوفتها في الصورة.
+            - reminderText: اختياري، نص التذكير للسلعة المستفادة.
+            الوقت الحالي عند المستخدم:
+            - $weekday $localNow (ISO: $isoNow)
+            - المنطقة الزمنية: $zone.id (الإزاحة: $offset)
+        """.trimIndent()
+    }
+
+    fun visionUserText(request: VisionRequest, nowMillis: Long, zone: ZoneId): String {
+        val note = request.note.trim()
+        val noteBlock = if (note.isEmpty()) "ما عندك شي ملاحظة على الصورة." else "الملاحظة: $note"
+        val itemsBlock = if (request.items.isEmpty()) {
+            "[] (ما لقيتش حتى سلعة مطابقة لهاد الصورة في قائمة المستخدم)"
+        } else {
+            compactJson.encodeToString(promptItems(request.items, zone))
+        }
+        return """
+            $noteBlock
+            السلع الحالية في القائمة (للمطابقة فقط):
+            $itemsBlock
+        """.trimIndent()
+    }
+
+    /** Vision messages: a system text message, then a user message with a text part, an image_url data URL part, and the tracked items. */
+    fun buildVision(request: VisionRequest, nowMillis: Long, zone: ZoneId): List<VisionMessage> {
+        val system = VisionMessage(
+            role = "system",
+            content = listOf(VisionContentPart(type = "text", text = visionSystemPrompt(request, nowMillis, zone)))
+        )
+        val user = VisionMessage(
+            role = "user",
+            content = listOf(
+                VisionContentPart(type = "text", text = visionUserText(request, nowMillis, zone)),
+                VisionContentPart(
+                    type = "image_url",
+                    imageUrl = ImageUrl("data:${request.mime};base64,${request.imageBase64}")
+                )
+            )
+        )
+        return listOf(system, user)
     }
 }

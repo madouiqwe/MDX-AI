@@ -15,6 +15,40 @@ object Validation {
     const val MAX_ALIAS_CHARS = 80
     const val MAX_META_CHARS = 64
 
+    const val MAX_IMAGE_BASE64_CHARS = 4_000_000
+    const val MAX_NOTE_CHARS = 300
+    private val BASE64_PATTERN = Regex("[A-Za-z0-9+/]*={0,2}")
+
+    /** Validates the tracked item list, shared by chat and vision requests. */
+    fun validateItems(items: List<ItemPayload>): String? {
+        if (items.size > MAX_ITEMS) return "too many items"
+        items.forEachIndexed { index, item ->
+            if (item.name.isBlank() || item.name.length > MAX_NAME_CHARS) return "invalid item name at index $index"
+            if (item.unit.length > MAX_UNIT_CHARS || item.usualUnit.length > MAX_UNIT_CHARS) return "item unit is too long"
+            if ((item.supplier?.length ?: 0) > MAX_SUPPLIER_CHARS) return "item supplier is too long"
+            if (item.priority.length > 20 || item.status.length > 20) return "item flags are too long"
+            if (item.aliases.size > MAX_ALIASES || item.aliases.any { it.length > MAX_ALIAS_CHARS }) return "item aliases are too long"
+            if (item.quantity != null && (!item.quantity.isFinite() || item.quantity < 0.0)) return "invalid item quantity"
+            if (item.usualQuantity != null && (!item.usualQuantity.isFinite() || item.usualQuantity < 0.0)) {
+                return "invalid usual quantity"
+            }
+            if (item.shortageCount < 0) return "invalid shortage count"
+            if ((item.lastBoughtAt != null && item.lastBoughtAt < 0) || (item.lastNeededAt != null && item.lastNeededAt < 0)) {
+                return "invalid item timestamp"
+            }
+        }
+        return null
+    }
+
+    /** Validates a vision request: base64 image, mime, note, and the item list. */
+    fun validateVision(request: VisionRequest): String? {
+        if (!BASE64_PATTERN.matches(request.imageBase64)) return "imageBase64 must be valid base64"
+        if (request.imageBase64.length > MAX_IMAGE_BASE64_CHARS) return "image is too large"
+        if (request.mime !in setOf("image/jpeg", "image/png", "image/webp")) return "unsupported image mime"
+        if (request.note.length > MAX_NOTE_CHARS) return "note is too long"
+        return validateItems(request.items)
+    }
+
     /** Returns a short error message, or null when the request is acceptable. */
     fun validate(request: ChatRequest): String? {
         if (request.messages.isEmpty()) return "messages must not be empty"
@@ -34,22 +68,6 @@ object Validation {
         if (request.now.length > MAX_META_CHARS) return "now is too long"
         if (request.timezone.length > MAX_META_CHARS) return "timezone is too long"
 
-        if (request.items.size > MAX_ITEMS) return "too many items"
-        request.items.forEachIndexed { index, item ->
-            if (item.name.isBlank() || item.name.length > MAX_NAME_CHARS) return "invalid item name at index $index"
-            if (item.unit.length > MAX_UNIT_CHARS || item.usualUnit.length > MAX_UNIT_CHARS) return "item unit is too long"
-            if ((item.supplier?.length ?: 0) > MAX_SUPPLIER_CHARS) return "item supplier is too long"
-            if (item.priority.length > 20 || item.status.length > 20) return "item flags are too long"
-            if (item.aliases.size > MAX_ALIASES || item.aliases.any { it.length > MAX_ALIAS_CHARS }) return "item aliases are too long"
-            if (item.quantity != null && (!item.quantity.isFinite() || item.quantity < 0.0)) return "invalid item quantity"
-            if (item.usualQuantity != null && (!item.usualQuantity.isFinite() || item.usualQuantity < 0.0)) {
-                return "invalid usual quantity"
-            }
-            if (item.shortageCount < 0) return "invalid shortage count"
-            if ((item.lastBoughtAt != null && item.lastBoughtAt < 0) || (item.lastNeededAt != null && item.lastNeededAt < 0)) {
-                return "invalid item timestamp"
-            }
-        }
-        return null
+        return validateItems(request.items)
     }
 }

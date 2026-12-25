@@ -24,18 +24,23 @@ data class ServerConfig(
     val baseUrl: String,
     val model: String,
     val port: Int,
-    val jsonMode: Boolean = true
+    val jsonMode: Boolean = true,
+    val visionModel: String = ""
 ) {
     val isConfigured: Boolean get() = !apiKey.isNullOrBlank()
 
     companion object {
-        fun fromEnv(env: (String) -> String? = DotEnv::get): ServerConfig = ServerConfig(
-            apiKey = env("AI_API_KEY")?.trim()?.ifEmpty { null },
-            baseUrl = env("AI_BASE_URL")?.trim()?.ifEmpty { null } ?: "https://api.openai.com/v1",
-            model = env("AI_MODEL")?.trim()?.ifEmpty { null } ?: "gpt-4o-mini",
-            port = env("PORT")?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8080,
-            jsonMode = env("AI_JSON_MODE")?.trim()?.lowercase() != "false"
-        )
+        fun fromEnv(env: (String) -> String? = DotEnv::get): ServerConfig {
+            val model = env("AI_MODEL")?.trim()?.ifEmpty { null } ?: "gpt-4o-mini"
+            return ServerConfig(
+                apiKey = env("AI_API_KEY")?.trim()?.ifEmpty { null },
+                baseUrl = env("AI_BASE_URL")?.trim()?.ifEmpty { null } ?: "https://api.openai.com/v1",
+                model = model,
+                port = env("PORT")?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8080,
+                jsonMode = env("AI_JSON_MODE")?.trim()?.lowercase() != "false",
+                visionModel = env("AI_VISION_MODEL")?.trim()?.ifEmpty { null } ?: model
+            )
+        }
     }
 }
 
@@ -71,15 +76,28 @@ fun Application.mdxModule(
     install(ContentNegotiation) { json(apiJson) }
 
     var ownedClient: io.ktor.client.HttpClient? = null
+    fun sharedProviderClient(): io.ktor.client.HttpClient {
+        val existing = ownedClient
+        if (existing != null) return existing
+        return OpenAiCompatibleProvider.createClient().also { ownedClient = it }
+    }
     val ai: AiProvider? = provider ?: if (config.isConfigured) {
-        val client = OpenAiCompatibleProvider.createClient()
-        ownedClient = client
         OpenAiCompatibleProvider(
             apiKey = config.apiKey!!,
             baseUrl = config.baseUrl,
             model = config.model,
-            client = client,
+            client = sharedProviderClient(),
             jsonMode = config.jsonMode
+        )
+    } else {
+        null
+    }
+    val visionEngine: AiProvider? = provider ?: if (config.isConfigured) {
+        OpenAiCompatibleProvider(
+            apiKey = config.apiKey!!,
+            baseUrl = config.baseUrl,
+            model = config.visionModel.ifEmpty { config.model },
+            client = sharedProviderClient()
         )
     } else {
         null
@@ -127,6 +145,45 @@ fun Application.mdxModule(
             }
 
             call.respond(ReplyParser.parse(content, now, zone))
+        }
+
+        post("/v1/vision") {
+            val engine = visionEngine
+            if (engine == null) {
+                call.respond(HttpStatusCode.ServiceUnavailable, ApiError("AI vision provider is not configured"))
+                return@post
+            }
+            if (!call.request.contentType().match(ContentType.Application.Json)) {
+                call.respond(HttpStatusCode.BadRequest, ApiError("Use Content-Type: application/json"))
+                return@post
+            }
+            val request = try {
+                call.receive<VisionRequest>()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                call.respond(HttpStatusCode.BadRequest, ApiError("Invalid request body"))
+                return@post
+            }
+            Validation.validateVision(request)?.let { error ->
+                call.respond(HttpStatusCode.BadRequest, ApiError(error))
+                return@post
+            }
+
+            val zone = TimeSupport.resolveZone(request.timezone)
+            val now = TimeSupport.resolveNow(request.now, zone, nowMillis())
+
+            val messages = MdxPrompt.buildVision(request, now, zone)
+            val content = try {
+                engine.completeVision(messages, config.visionModel.ifEmpty { config.model })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                call.respond(HttpStatusCode.BadGateway, ApiError("AI provider request failed"))
+                return@post
+            }
+
+            call.respond(ReplyParser.parseVision(content, now, zone))
         }
     }
 }

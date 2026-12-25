@@ -108,4 +108,61 @@ class ProviderTest {
             }
         }
     }
+
+    @Test
+    fun `completeVision posts vision request to the chat completions endpoint and returns content`() {
+        val captured = mutableListOf<HttpRequestData>()
+        val engine = okEngine("{\"reply\":\"شوفت؟\",\"actions\":[]}", captured)
+        val provider = OpenAiCompatibleProvider("k", "https://x.test/v1", "m", client(engine))
+        val messages = listOf(
+            VisionMessage(
+                role = "user",
+                content = listOf(
+                    VisionContentPart(type = "text", text = "شوفت؟"),
+                    VisionContentPart(type = "image_url", imageUrl = ImageUrl("data:image/jpeg;base64,aGk="))
+                )
+            )
+        )
+        val result = runBlocking { provider.completeVision(messages, null) }
+        assertEquals("{\"reply\":\"شوفت؟\",\"actions\":[]}", result)
+
+        val request = captured.single()
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("https://x.test/v1/chat/completions", request.url.toString())
+        assertEquals("Bearer k", request.headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun `vision provider request encoding sends image_url content part with data url`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
+        val encoded = json.encodeToString(
+            VisionProviderRequest(
+                model = "m",
+                messages = listOf(
+                    VisionMessage(
+                        role = "user",
+                        content = listOf(
+                            VisionContentPart(type = "text", text = "x"),
+                            VisionContentPart(type = "image_url", imageUrl = ImageUrl("data:image/jpeg;base64,aGk="))
+                        )
+                    )
+                )
+            )
+        )
+        assertTrue(encoded.contains("\"type\":\"image_url\""))
+        assertTrue(encoded.contains("\"image_url\":{\"url\":\"data:image/jpeg;base64,aGk=\"}"))
+    }
+
+    @Test
+    fun `default completeVision on a chat-only provider throws`() {
+        val provider: AiProvider = object : AiProvider {
+            override suspend fun complete(messages: List<Message>): String = "x"
+        }
+        try {
+            runBlocking { provider.completeVision(listOf(VisionMessage("user", emptyList()))) }
+            fail("expected ProviderException")
+        } catch (e: ProviderException) {
+            assertEquals("vision is not supported by this provider", e.message)
+        }
+    }
 }

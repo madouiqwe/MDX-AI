@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.AlertDialog
@@ -66,7 +67,9 @@ fun MdxAppRoot(
     onOpenExactAlarmSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit
+    onImportBackup: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickPhoto: () -> Unit
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(initialTab) }
@@ -77,7 +80,7 @@ fun MdxAppRoot(
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(openMissingTick) {
-        if (openMissingTick > 0) tab = 1
+        if (openMissingTick > 0) tab = 2
     }
     LaunchedEffect(state.notice) {
         val notice = state.notice
@@ -95,13 +98,18 @@ fun MdxAppRoot(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        text = if (tab == 0) "MDX — عامل معي" else "السلع الناقصة",
-                        fontWeight = FontWeight.Bold
+                        text = when (tab) {
+                            0 -> "MDX — عامل معي"
+                            1 -> "السلة"
+                            else -> "الناقص"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = Color.White,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    titleContentColor = Color.White
                 ),
                 actions = {
                     if (tab == 0) {
@@ -109,11 +117,11 @@ fun MdxAppRoot(
                             onClick = { showClearConfirm = true },
                             enabled = state.messages.isNotEmpty()
                         ) {
-                            Icon(Icons.Filled.DeleteSweep, contentDescription = "امسح الدردشة")
+                            Icon(Icons.Filled.DeleteSweep, contentDescription = "امسح الدردشة", tint = Color.White)
                         }
                     }
                     IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "الإعدادات")
+                        Icon(Icons.Filled.Settings, contentDescription = "الإعدادات", tint = Color.White)
                     }
                 }
             )
@@ -129,6 +137,22 @@ fun MdxAppRoot(
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (state.basketDrafts.isNotEmpty()) {
+                                    Badge { Text(state.basketDrafts.size.toString()) }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                        }
+                    },
+                    label = { Text("السلة", style = MaterialTheme.typography.labelLarge) }
+                )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
                     icon = {
                         BadgedBox(
                             badge = {
@@ -155,6 +179,22 @@ fun MdxAppRoot(
                 onCancelDelete = { vm.cancelDelete() },
                 modifier = Modifier.padding(padding)
             )
+        } else if (tab == 1) {
+            BasketScreen(
+                state = state,
+                onTakePhoto = onTakePhoto,
+                onPickPhoto = onPickPhoto,
+                onRecognize = { vm.recognizeBasketPhoto() },
+                onAddDraft = { draft -> vm.addBasketDraft(draft) },
+                onUpdateDraft = { originalName, draft -> vm.updateBasketDraft(originalName, draft) },
+                onRemoveDraft = { name -> vm.removeBasketDraft(name) },
+                onCommit = { vm.commitBasket() },
+                onClear = { vm.clearBasket() },
+                onUpdateReminderText = { text -> vm.updateBasketReminderText(text) },
+                onUpdateNote = { note -> vm.updateBasketNote(note) },
+                onSaveReminder = { triggerAt -> vm.saveBasketReminder(triggerAt) },
+                modifier = Modifier.padding(padding)
+            )
         } else {
             MissingScreen(
                 state = state,
@@ -164,6 +204,7 @@ fun MdxAppRoot(
                 onEdit = { editingId = it },
                 onDeleteNote = { vm.deleteNote(it) },
                 onShare = onShareList,
+                onOpenBasket = { tab = 1 },
                 modifier = Modifier.padding(padding)
             )
         }

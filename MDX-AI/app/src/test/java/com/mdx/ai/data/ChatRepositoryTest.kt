@@ -16,11 +16,17 @@ class ChatRepositoryTest {
     private class FakeChatApi : ChatApi {
         var lastRequest: ChatRequest? = null
         var response: ChatResponse = ChatResponse(reply = "ok", actions = emptyList())
+        var visionResponse: VisionResponse = VisionResponse(reply = "ok", actions = emptyList())
         var failure: Exception? = null
         override suspend fun sendMessage(request: ChatRequest): ChatResponse {
             lastRequest = request
             failure?.let { throw it }
             return response
+        }
+
+        override suspend fun recognizePhoto(request: VisionRequest): VisionResponse {
+            failure?.let { throw it }
+            return visionResponse
         }
     }
 

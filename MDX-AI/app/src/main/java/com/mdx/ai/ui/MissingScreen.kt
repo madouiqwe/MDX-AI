@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ fun MissingScreen(
     onEdit: (Long) -> Unit,
     onDeleteNote: (Long) -> Unit,
     onShare: () -> Unit,
+    onOpenBasket: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val now = System.currentTimeMillis()
@@ -58,7 +60,7 @@ fun MissingScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "header") {
-            SummaryHeader(state = state, onShare = onShare)
+            SummaryHeader(state = state, onShare = onShare, onOpenBasket = onOpenBasket)
         }
 
         if (state.items.isEmpty() && state.notes.isEmpty()) {
@@ -123,17 +125,25 @@ fun MissingScreen(
 }
 
 @Composable
-private fun SummaryHeader(state: MdxUiState, onShare: () -> Unit) {
+private fun SummaryHeader(state: MdxUiState, onShare: () -> Unit, onOpenBasket: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (state.needed.isEmpty()) "ما ناقص والو" else "ناقصنا: ${state.needed.size} سلعة",
-                style = MaterialTheme.typography.headlineSmall
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (state.needed.isEmpty()) "ما ناقص والو" else "ناقصنا: ${state.needed.size} سلعة",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = onOpenBasket) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = "صوّر سلعة")
+                    Spacer(Modifier.width(4.dp))
+                    Text("صوّر سلعة")
+                }
+            }
             if (state.urgent.isNotEmpty()) {
                 Text(
                     "منهم ${state.urgent.size} مستعجلة",

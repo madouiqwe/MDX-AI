@@ -32,6 +32,19 @@ class RoutesTest {
         }
     }
 
+    private class FakeVisionProvider(var response: String = "{}", var error: Exception? = null) : AiProvider {
+        val prompts = mutableListOf<List<VisionMessage>>()
+        override suspend fun complete(messages: List<Message>): String {
+            throw ProviderException("vision provider cannot chat")
+        }
+
+        override suspend fun completeVision(messages: List<VisionMessage>, model: String?): String {
+            prompts += messages
+            error?.let { throw it }
+            return response
+        }
+    }
+
     private val config = ServerConfig(
         apiKey = "unit-test-key", baseUrl = "http://unused.invalid/v1", model = "unit-model", port = 8080
     )
@@ -56,6 +69,17 @@ class RoutesTest {
              "aliases": ["huile olive"], "lastBoughtAt": 1773032400000,
              "lastNeededAt": 1773123000000, "shortageCount": 3}
           ],
+          "now": "2026-03-10T10:00:00+01:00",
+          "timezone": "Africa/Algiers"
+        }
+    """.trimIndent()
+
+    private val validVisionBody = """
+        {
+          "imageBase64": "aGk=",
+          "mime": "image/jpeg",
+          "note": "",
+          "items": [],
           "now": "2026-03-10T10:00:00+01:00",
           "timezone": "Africa/Algiers"
         }
@@ -206,5 +230,55 @@ class RoutesTest {
             setBody(validBody)
         }
         assertEquals(HttpStatusCode.BadRequest, wrongType.status)
+    }
+
+    @Test
+    fun `vision endpoint returns reply add actions and reminderText and sends image_url data url`() = testApplication {
+        val fake = FakeVisionProvider(
+            response = """{"reply":"شوفت سكر و زيت.","actions":[{"type":"add","name":"السكر","quantity":5,"unit":"شكاير"}],"reminderText":"تذكّر تشري السكر"}"""
+        )
+        application { mdxModule(config, fake) }
+        val response = client.post("/v1/vision") {
+            contentType(ContentType.Application.Json)
+            setBody(validVisionBody)
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = parse(response.bodyAsText())
+        assertEquals("شوفت سكر و زيت.", body["reply"]!!.jsonPrimitive.content)
+        val action = body["actions"]!!.jsonArray.single().jsonObject
+        assertEquals("add", action["type"]!!.jsonPrimitive.content)
+        assertEquals("السكر", action["name"]!!.jsonPrimitive.content)
+        assertEquals(5.0, action["quantity"]!!.jsonPrimitive.content.toDouble(), 0.0)
+        assertEquals("تذكّر تشري السكر", body["reminderText"]!!.jsonPrimitive.content)
+
+        val messages = fake.prompts.single()
+        val user = messages.single { it.role == "user" }
+        val imagePart = user.content.filterIsInstance<VisionContentPart>().single { it.type == "image_url" }
+        assertTrue(imagePart.imageUrl?.url?.startsWith("data:image/jpeg;base64,") == true)
+    }
+
+    @Test
+    fun `vision endpoint rejects invalid image with 400`() = testApplication {
+        val fake = FakeVisionProvider(response = """{"reply":"x","actions":[]}""")
+        application { mdxModule(config, fake) }
+        val response = client.post("/v1/vision") {
+            contentType(ContentType.Application.Json)
+            setBody(validVisionBody.replace("\"aGk=\"", "\"not base64!\""))
+        }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertTrue(fake.prompts.isEmpty())
+    }
+
+    @Test
+    fun `unconfigured server answers 503 for vision`() = testApplication {
+        application {
+            mdxModule(ServerConfig(apiKey = null, baseUrl = "", model = "", port = 8080), provider = null)
+        }
+        val response = client.post("/v1/vision") {
+            contentType(ContentType.Application.Json)
+            setBody(validVisionBody)
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        assertTrue(parse(response.bodyAsText()).containsKey("error"))
     }
 }

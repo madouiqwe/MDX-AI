@@ -22,6 +22,8 @@ object ReplyParser {
 
     private const val MAX_REPLY = 600
     private const val MAX_ACTIONS = 6
+    private const val MAX_VISION_ACTIONS = 8
+    private const val MAX_REMINDER_TEXT = 200
     private const val MAX_NAME = 200
     private const val MAX_TEXT = 300
     private const val MAX_UNIT = 40
@@ -72,6 +74,53 @@ object ReplyParser {
             if (claimsCompletion(reply)) return ChatResponse(reply = "", actions = emptyList())
         }
         return ChatResponse(reply = reply, actions = actions)
+    }
+
+    // --------------------------------------------------------------- vision parsing
+
+    fun parseVision(content: String, nowMillis: Long, zone: ZoneId): VisionResponse {
+        val obj = extractObject(content) ?: return VisionResponse(reply = "", actions = emptyList(), reminderText = null)
+
+        val reply = cleanReply(obj.str("reply") ?: obj.str("message") ?: obj.str("answer"))
+        val reminderText = cleanReminderText(obj.str("reminderText"))
+        val rawActions: List<JsonElement> = when (val node = obj["actions"] ?: obj["action"]) {
+            is JsonArray -> node.toList()
+            is JsonObject -> listOf(node)
+            else -> emptyList()
+        }
+        val actions = rawActions.asSequence()
+            .mapNotNull { el -> (el as? JsonObject)?.let { normalizeVisionAction(it) } }
+            .take(MAX_VISION_ACTIONS)
+            .toList()
+
+        if (actions.isEmpty() && (reply.isEmpty() || claimsCompletion(reply))) {
+            return VisionResponse(reply = "", actions = emptyList(), reminderText = null)
+        }
+        return VisionResponse(reply = reply, actions = actions, reminderText = reminderText)
+    }
+
+    /** Vision answers only keep "add" actions; anything else is dropped, as are names longer than MAX_NAME. */
+    private fun normalizeVisionAction(a: JsonObject): ApiAction? {
+        val type = a.str("type")?.lowercase(Locale.ROOT) ?: return null
+        if (type != "add") return null
+        val name = a.str("name") ?: return null
+        if (name.length > MAX_NAME) return null
+        return ApiAction(
+            type = "add",
+            name = name,
+            quantity = a.positive("quantity"),
+            unit = a.str("unit")?.take(MAX_UNIT),
+            supplier = a.str("supplier")?.take(MAX_SUPPLIER),
+            priority = if (a.isUrgent()) "urgent" else "normal",
+            aliases = a.aliases()
+        )
+    }
+
+    private fun cleanReminderText(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val flattened = raw.replace(Regex("\\s+"), " ").trim()
+        val cleaned = flattened.take(MAX_REMINDER_TEXT).trim()
+        return if (cleaned.isEmpty()) null else cleaned
     }
 
     // ------------------------------------------------------------- JSON hunting

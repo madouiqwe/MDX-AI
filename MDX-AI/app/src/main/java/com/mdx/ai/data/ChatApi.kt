@@ -57,9 +57,29 @@ data class ChatResponse(
     val actions: List<ApiAction>? = null
 )
 
+/** POST /v1/vision request body: the captured photo (base64), its mime, an optional note, and tracked items for context. */
+data class VisionRequest(
+    val imageBase64: String,
+    val mime: String = "image/jpeg",
+    val note: String = "",
+    val items: List<ItemPayload> = emptyList(),
+    val now: String = "",
+    val timezone: String = ""
+)
+
+/** POST /v1/vision response body: a short reply, only "add" actions, and an optional reminder text. */
+data class VisionResponse(
+    val reply: String? = null,
+    val actions: List<ApiAction>? = null,
+    val reminderText: String? = null
+)
+
 interface ChatApi {
     @POST("v1/chat")
     suspend fun sendMessage(@Body request: ChatRequest): ChatResponse
+
+    @POST("v1/vision")
+    suspend fun recognizePhoto(@Body request: VisionRequest): VisionResponse
 
     companion object {
         fun create(retrofit: Retrofit): ChatApi = retrofit.create(ChatApi::class.java)
