@@ -1,9 +1,11 @@
 package com.mdx.server
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
@@ -17,6 +19,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import java.security.MessageDigest
 
 /** Runtime configuration, read from environment variables (.env is loaded by the process runner). */
 data class ServerConfig(
@@ -25,7 +28,8 @@ data class ServerConfig(
     val model: String,
     val port: Int,
     val jsonMode: Boolean = true,
-    val visionModel: String = ""
+    val visionModel: String = "",
+    val authToken: String? = null
 ) {
     val isConfigured: Boolean get() = !apiKey.isNullOrBlank()
 
@@ -38,7 +42,8 @@ data class ServerConfig(
                 model = model,
                 port = env("PORT")?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8080,
                 jsonMode = env("AI_JSON_MODE")?.trim()?.lowercase() != "false",
-                visionModel = env("AI_VISION_MODEL")?.trim()?.ifEmpty { null } ?: model
+                visionModel = env("AI_VISION_MODEL")?.trim()?.ifEmpty { null } ?: model,
+                authToken = env("MDX_TOKEN")?.trim()?.ifEmpty { null }
             )
         }
     }
@@ -54,9 +59,18 @@ private val apiJson = Json {
 
 fun main() {
     val config = ServerConfig.fromEnv()
-    embeddedServer(Netty, port = config.port, host = "0.0.0.0") {
+    // Without a token anyone on the network could spend the AI key, so stay on loopback
+    // (the Android emulator still reaches it through 10.0.2.2).
+    val host = if (config.authToken == null) "127.0.0.1" else "0.0.0.0"
+    embeddedServer(Netty, port = config.port, host = host) {
         mdxModule(config)
     }.start(wait = true)
+}
+
+private fun ApplicationCall.isAuthorized(token: String?): Boolean {
+    if (token == null) return true
+    val sent = request.headers[HttpHeaders.Authorization].orEmpty()
+    return MessageDigest.isEqual(sent.toByteArray(), "Bearer $token".toByteArray())
 }
 
 /**
@@ -110,6 +124,10 @@ fun Application.mdxModule(
         }
 
         post("/v1/chat") {
+            if (!call.isAuthorized(config.authToken)) {
+                call.respond(HttpStatusCode.Unauthorized, ApiError("Unauthorized"))
+                return@post
+            }
             val engine = ai
             if (engine == null) {
                 call.respond(HttpStatusCode.ServiceUnavailable, ApiError("AI provider is not configured"))
@@ -148,6 +166,10 @@ fun Application.mdxModule(
         }
 
         post("/v1/vision") {
+            if (!call.isAuthorized(config.authToken)) {
+                call.respond(HttpStatusCode.Unauthorized, ApiError("Unauthorized"))
+                return@post
+            }
             val engine = visionEngine
             if (engine == null) {
                 call.respond(HttpStatusCode.ServiceUnavailable, ApiError("AI vision provider is not configured"))

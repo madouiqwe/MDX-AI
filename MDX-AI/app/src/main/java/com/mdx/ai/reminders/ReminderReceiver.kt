@@ -63,6 +63,7 @@ class ReminderReceiver : BroadcastReceiver() {
         if (!reminder.enabled) return
         val itemName = reminder.itemId?.let { container.goodsRepository.itemById(it)?.name }
         Notifications.postReminder(context, reminder, itemName)
+        if (intent.getBooleanExtra(EXTRA_SNOOZED, false)) return
         val now = System.currentTimeMillis()
         val next = ReminderPlanner.nextAfterFire(reminder.triggerAt, reminder.repeatRule, now, ZoneId.systemDefault())
         if (next == null) {
@@ -97,6 +98,8 @@ class ReminderReceiver : BroadcastReceiver() {
             }
         }
 
+        if (reminderId > 0L) container.reminderScheduler.cancelReminderSnooze(reminderId)
+
         // Summary notification: refresh it with whatever is still missing.
         val summarySlotDaily = if (notificationId in 1000..1002) notificationId - 1000 else -1
         val summarySlotSnooze = if (notificationId in 1100..1102) notificationId - 1100 else -1
@@ -117,9 +120,13 @@ class ReminderReceiver : BroadcastReceiver() {
         val snoozeAt = ReminderPlanner.snooze(now)
         if (reminderId >= 0L) {
             container.goodsRepository.reminderById(reminderId)?.let { reminder ->
-                val updated = reminder.copy(triggerAt = snoozeAt, enabled = true)
-                container.goodsRepository.updateReminder(updated)
-                container.reminderScheduler.scheduleReminder(updated)
+                if (reminder.repeatRule == ReminderRepeat.NONE) {
+                    val updated = reminder.copy(triggerAt = snoozeAt, enabled = true)
+                    container.goodsRepository.updateReminder(updated)
+                    container.reminderScheduler.scheduleReminder(updated)
+                } else {
+                    container.reminderScheduler.scheduleReminderSnooze(reminder.id, snoozeAt)
+                }
             }
         } else if (slot in 0 until com.mdx.ai.data.PersonaPreferences.DEFAULT_SUMMARY_TIMES.size) {
             container.reminderScheduler.scheduleSummarySnooze(slot, snoozeAt)

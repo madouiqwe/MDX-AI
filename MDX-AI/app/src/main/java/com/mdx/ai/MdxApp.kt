@@ -11,6 +11,8 @@ import com.mdx.ai.data.PersonaPreferences
 import com.mdx.ai.data.VisionRepository
 import com.mdx.ai.reminders.Notifications
 import com.mdx.ai.reminders.ReminderScheduler
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -38,8 +40,26 @@ class AppContainer(context: Context) {
 
     val prefs = PersonaPreferences(appContext)
 
+    // Read on every request so a change in the settings applies without a restart.
+    private val server = Interceptor { chain ->
+        val request = chain.request()
+        val builder = request.newBuilder()
+        val token = prefs.serverToken()
+        if (token.isNotEmpty()) builder.header("Authorization", "Bearer $token")
+        prefs.serverUrl().toHttpUrlOrNull()?.let { custom ->
+            val url = request.url.newBuilder()
+                .scheme(custom.scheme)
+                .host(custom.host)
+                .port(custom.port)
+                .build()
+            builder.url(url)
+        }
+        chain.proceed(builder.build())
+    }
+
     // Short timeouts: the worker is standing in a market with unstable internet.
     private val okHttp = OkHttpClient.Builder()
+        .addInterceptor(server)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
@@ -59,6 +79,7 @@ class AppContainer(context: Context) {
 
     // Vision calls carry photos (base64) and need longer timeouts.
     private val visionOkHttp = OkHttpClient.Builder()
+        .addInterceptor(server)
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)

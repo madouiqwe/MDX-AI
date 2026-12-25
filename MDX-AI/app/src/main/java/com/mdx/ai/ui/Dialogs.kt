@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.app.NotificationManagerCompat
@@ -275,6 +276,8 @@ fun SettingsDialog(
         } else true
     }
     var factInput by rememberSaveable { mutableStateOf("") }
+    var serverUrl by rememberSaveable { mutableStateOf(vm.serverUrl()) }
+    var serverToken by rememberSaveable { mutableStateOf(vm.serverToken()) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -456,6 +459,31 @@ fun SettingsDialog(
                         Text("امسح الذاكرة الشخصية كاملة", color = MaterialTheme.colorScheme.error)
                     }
                 }
+
+                HorizontalDivider()
+
+                // ---- server
+                Text("السيرفر (اختياري)", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = { serverUrl = it.take(200) },
+                    label = { Text("العنوان") },
+                    placeholder = { Text("192.168.1.20:8080") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = serverToken,
+                    onValueChange = { serverToken = it.take(200) },
+                    label = { Text("الرمز السري (MDX_TOKEN)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = { vm.setServer(serverUrl, serverToken) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) { Text("سجّل") }
 
                 HorizontalDivider()
 

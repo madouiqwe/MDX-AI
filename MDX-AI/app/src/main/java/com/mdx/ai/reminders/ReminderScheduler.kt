@@ -115,7 +115,25 @@ class ReminderScheduler(
         setAlarmCompat(reminder.triggerAt, pi)
     }
 
+    /** A separate one-off alarm: the stored time of a repeating reminder must not move. */
+    fun scheduleReminderSnooze(reminderId: Long, triggerAtMillis: Long) {
+        setAlarmCompat(triggerAtMillis, snoozeIntent(reminderId))
+    }
+
+    fun cancelReminderSnooze(reminderId: Long) {
+        val pi = snoozeIntent(reminderId)
+        alarmManager.cancel(pi)
+        pi.cancel()
+    }
+
+    private fun snoozeIntent(reminderId: Long): PendingIntent =
+        pendingIntent(
+            REQ_REMINDER_SNOOZE + (reminderId % 100_000L).toInt(),
+            alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminderId, snoozed = true)
+        )
+
     fun cancelReminder(reminderId: Long) {
+        cancelReminderSnooze(reminderId)
         val pi = pendingIntent(
             REQ_REMINDER + (reminderId % 100_000L).toInt(),
             alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminderId)
@@ -148,7 +166,7 @@ class ReminderScheduler(
     /** Opens the system screen that lets the user allow exact alarms on Android 12+. */
     fun exactAlarmSettingsIntent(): Intent? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:$appContext")).apply {
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${appContext.packageName}")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         } else null
@@ -157,6 +175,7 @@ class ReminderScheduler(
         private const val REQ_SUMMARY = 100
         private const val REQ_SUMMARY_SNOOZE = 150
         private const val REQ_REMINDER = 200
+        private const val REQ_REMINDER_SNOOZE = 200_000
         const val REPEAT_DAILY = ReminderRepeat.DAILY
     }
 }

@@ -29,6 +29,7 @@ import com.mdx.ai.domain.ReminderTimeParser
 import com.mdx.ai.domain.ReplyFormatter
 import com.mdx.ai.vision.BasketImages
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -37,6 +38,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -167,6 +170,26 @@ class MdxViewModel(application: Application) : AndroidViewModel(application) {
     fun setVoiceEnabled(enabled: Boolean) {
         prefs.setVoiceEnabled(enabled)
         refreshPrefs()
+    }
+
+    fun serverUrl(): String = prefs.serverUrl()
+
+    fun serverToken(): String = prefs.serverToken()
+
+    fun setServer(rawUrl: String, rawToken: String) {
+        val typed = rawUrl.trim()
+        val url = if (typed.isEmpty() || "://" in typed) typed else "http://$typed"
+        if (url.isNotEmpty() && url.toHttpUrlOrNull() == null) {
+            notice("عنوان السيرفر ماشي صحيح.")
+            return
+        }
+        val token = rawToken.trim()
+        if (token.any { it !in '!'..'~' }) {
+            notice("الرمز السري خاصو حروف وأرقام لاتينية بلا فراغ.")
+            return
+        }
+        prefs.setServer(url, token)
+        notice("سجّلت إعدادات السيرفر.")
     }
 
     fun setMemoryConsent(enabled: Boolean) {
@@ -819,14 +842,19 @@ class MdxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun buildVisionRequest(path: String): VisionRequest? {
-        val bytes = runCatching { java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(path)) }.getOrNull()
-            ?: return null
-        val bitmap = BasketImages.prepareBytes(bytes) ?: return null
-        val imageBytes = BasketImages.compress(bitmap)
-        val imageBase64 = BasketImages.toBase64(imageBytes)
+        val imageBase64 = withContext(Dispatchers.Default) {
+            val bytes = runCatching { java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(path)) }.getOrNull()
+                ?: return@withContext null
+            val bitmap = BasketImages.prepareBytes(bytes) ?: return@withContext null
+            BasketImages.toBase64(BasketImages.compress(bitmap))
+        } ?: return null
         val zone = ZoneId.systemDefault()
         val nowIso = OffsetDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-        val items = goods.allItems().map { it.toItemPayload() }
+        // The server rejects more than 50 items.
+        val items = goods.allItems()
+            .sortedByDescending { it.lastNeededAt ?: 0L }
+            .take(50)
+            .map { it.toItemPayload() }
         return VisionRequest(
             imageBase64 = imageBase64,
             mime = "image/jpeg",

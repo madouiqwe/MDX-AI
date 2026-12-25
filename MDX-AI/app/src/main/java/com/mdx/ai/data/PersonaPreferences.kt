@@ -19,6 +19,13 @@ class PersonaPreferences(context: Context) {
     fun memoryConsent(): Boolean = prefs.getBoolean("memory_consent", false)
     fun setMemoryConsent(value: Boolean) { prefs.edit().putBoolean("memory_consent", value).apply() }
 
+    /** Empty means the address built into the APK. */
+    fun serverUrl(): String = prefs.getString("server_url", "") ?: ""
+    fun serverToken(): String = prefs.getString("server_token", "") ?: ""
+    fun setServer(url: String, token: String) {
+        prefs.edit().putString("server_url", url).putString("server_token", token).apply()
+    }
+
     fun voiceId(): String = prefs.getString("voice_id", "") ?: ""
     fun setVoiceId(value: String) { prefs.edit().putString("voice_id", value).apply() }
 
