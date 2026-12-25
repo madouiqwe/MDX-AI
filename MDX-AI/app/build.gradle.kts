@@ -14,8 +14,8 @@ android {
         applicationId = "com.mdx.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "3.1.0"
+        versionCode = 4
+        versionName = "3.2.0"
         // Default is the host machine seen from the Android emulator.
         // For a real phone rebuild with your computer's Wi-Fi address, e.g.:
         //   gradlew assembleDebug -PMDX_SERVER_URL=http://192.168.1.20:8080/

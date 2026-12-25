@@ -2,6 +2,7 @@ package com.mdx.ai.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -31,6 +32,15 @@ class MdxSpeech(
     }.getOrNull()
     private var selectedVoiceId: String = ""
     private var listening = false
+    private var pendingText: String? = null
+
+    companion object {
+        // Slightly slower than default with a touch higher pitch: clearer and
+        // friendlier for Darja replies than the flat engine defaults.
+        private const val SPEECH_RATE = 0.92f
+        private const val SPEECH_PITCH = 1.05f
+        private const val SENTENCE_PAUSE_MS = 180L
+    }
 
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) return
@@ -39,20 +49,16 @@ class MdxSpeech(
         val voices: List<Voice> = try {
             engine.voices.orEmpty()
                 .filter { it.locale.language in setOf("ar", "fr", "en") }
-                .sortedWith(
-                    compareBy<Voice>(
-                        { languageOrder(it.locale.language) },
-                        { it.locale.country },
-                        { it.name }
-                    )
-                )
+                .filter { "notInstalled" !in it.features }
+                .sortedByDescending { voiceScore(it) }
         } catch (_: Exception) {
             emptyList()
         }
-        onVoices(voices.map { MdxVoice(it.name, "${languageLabel(it.locale.language)} · ${it.name}") })
+        onVoices(voices.map { MdxVoice(it.name, voiceLabel(it)) })
         try {
             val chosen = voices.firstOrNull { it.name == selectedVoiceId }
                 ?: voices.firstOrNull { it.locale.language == "ar" }
+                ?: voices.firstOrNull()
             if (chosen != null) {
                 engine.voice = chosen
             } else {
@@ -61,10 +67,59 @@ class MdxSpeech(
         } catch (_: Exception) {
             // Keep the engine default voice.
         }
+        configureEngine(engine)
+        pendingText?.let { text ->
+            pendingText = null
+            speak(text)
+        }
     }
 
-    private fun languageOrder(language: String) = when (language) {
-        "ar" -> 0; "fr" -> 1; else -> 2
+    /** Clear, pleasant delivery: speech audio attributes, gentle rate/pitch. */
+    private fun configureEngine(engine: TextToSpeech) {
+        try {
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            engine.setSpeechRate(SPEECH_RATE)
+            engine.setPitch(SPEECH_PITCH)
+        } catch (_: Exception) {
+            // Engine defaults are acceptable.
+        }
+    }
+
+    /**
+     * Ranks voices so the clearest Arabic one wins: Algerian Arabic first,
+     * then any Arabic, preferring high quality, low latency and offline
+     * voices (no network hiccups mid-sentence).
+     */
+    private fun voiceScore(voice: Voice): Int {
+        var score = 0
+        when (voice.locale.language) {
+            "ar" -> score += 1000
+            "fr" -> score += 200
+            else -> score += 100
+        }
+        if (voice.locale.country.equals("DZ", ignoreCase = true)) score += 300
+        score += voice.quality / 5            // 100..500 -> 20..100
+        score -= voice.latency / 10           // lower latency is better
+        if (!voice.isNetworkConnectionRequired) score += 150
+        return score
+    }
+
+    private fun voiceLabel(voice: Voice): String {
+        val lang = languageLabel(voice.locale.language)
+        val country = voice.locale.getDisplayCountry(Locale("ar"))
+            .takeIf { it.isNotBlank() }
+        val quality = when {
+            voice.quality >= Voice.QUALITY_HIGH -> "جودة عالية"
+            voice.quality >= Voice.QUALITY_NORMAL -> "جودة متوسطة"
+            else -> "جودة عادية"
+        }
+        val offline = if (voice.isNetworkConnectionRequired) "" else " · بلا إنترنت"
+        return listOfNotNull(lang, country).joinToString(" ") + " · " + quality + offline
     }
 
     private fun languageLabel(language: String) = when (language) {
@@ -75,7 +130,9 @@ class MdxSpeech(
         selectedVoiceId = id
         if (!ttsReady) return
         try {
-            tts?.voices?.firstOrNull { it.name == id }?.let { tts?.voice = it }
+            val engine = tts ?: return
+            engine.voices?.firstOrNull { it.name == id }?.let { engine.voice = it }
+            configureEngine(engine)
         } catch (_: Exception) {
         }
     }
@@ -157,9 +214,31 @@ class MdxSpeech(
     }
 
     fun speak(text: String) {
-        if (!ttsReady || text.isBlank()) return
+        if (text.isBlank()) return
+        if (!ttsReady) {
+            // Engine still initialising: keep the latest reply and say it
+            // as soon as onInit completes instead of dropping it.
+            pendingText = text
+            return
+        }
+        val engine = tts ?: return
+        val sentences = VoiceText.sentences(text)
+        if (sentences.isEmpty()) return
         try {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mdx-${System.nanoTime()}")
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            }
+            sentences.forEachIndexed { index, sentence ->
+                val mode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                engine.speak(sentence, mode, params, "mdx-${System.nanoTime()}-$index")
+                if (index < sentences.lastIndex) {
+                    engine.playSilentUtterance(
+                        SENTENCE_PAUSE_MS,
+                        TextToSpeech.QUEUE_ADD,
+                        "mdx-pause-${System.nanoTime()}-$index"
+                    )
+                }
+            }
         } catch (_: Exception) {
         }
     }
