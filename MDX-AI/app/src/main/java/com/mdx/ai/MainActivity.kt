@@ -43,13 +43,13 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private val vm: MdxViewModel by viewModels()
-    private lateinit var speech: MdxSpeech
+    private var speech: MdxSpeech? = null
     private val openMissingTick = mutableIntStateOf(0)
     private var pendingRestore by mutableStateOf<PendingRestoreInfo?>(null)
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
-            speech.listen()
+            speech?.listen()
         } else {
             vm.setListening(false)
             toast("لازم إذن الميكرو باش تهدر.")
@@ -87,21 +87,23 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        speech = MdxSpeech(
-            context = this,
-            onText = { text -> vm.send(text, fromVoice = true) },
-            onError = { message ->
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                vm.setListening(false)
-            },
-            onVoices = { },
-            onListeningChanged = { listening -> vm.setListening(listening) }
-        )
+        speech = runCatching {
+            MdxSpeech(
+                context = this,
+                onText = { text -> vm.send(text, fromVoice = true) },
+                onError = { message ->
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                    vm.setListening(false)
+                },
+                onVoices = { },
+                onListeningChanged = { listening -> vm.setListening(listening) }
+            )
+        }.getOrNull()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 vm.speech.collect { reply ->
-                    if (vm.state.value.voiceEnabled) speech.speak(reply)
+                    if (vm.state.value.voiceEnabled) speech?.speak(reply)
                 }
             }
         }
@@ -120,7 +122,7 @@ class MainActivity : ComponentActivity() {
                         onConfirmRestore = { confirmRestore() },
                         onCancelRestore = { pendingRestore = null },
                         onMic = { onMicPressed() },
-                        onStopMic = { speech.stopListening() },
+                        onStopMic = { speech?.stopListening() },
                         onShareList = { shareList() },
                         onRequestNotifications = { requestNotifications() },
                         onOpenNotificationSettings = { openNotificationSettings() },
@@ -155,19 +157,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        speech.stopListening()
+        speech?.stopListening()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        speech.release()
+        speech?.release()
     }
 
     // --------------------------------------------------------------- voice
 
     private fun onMicPressed() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            speech.listen()
+            speech?.listen()
         } else {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }

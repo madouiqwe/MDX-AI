@@ -24,10 +24,11 @@ class MdxSpeech(
     private val onListeningChanged: (Boolean) -> Unit
 ) : TextToSpeech.OnInitListener {
     private val appContext = context.applicationContext
-    private var tts: TextToSpeech? = TextToSpeech(appContext, this)
+    private var tts: TextToSpeech? = runCatching { TextToSpeech(appContext, this) }.getOrNull()
     private var ttsReady = false
-    private val recognizer: SpeechRecognizer? =
+    private val recognizer: SpeechRecognizer? = runCatching {
         if (SpeechRecognizer.isRecognitionAvailable(appContext)) SpeechRecognizer.createSpeechRecognizer(appContext) else null
+    }.getOrNull()
     private var selectedVoiceId: String = ""
     private var listening = false
 
