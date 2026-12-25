@@ -11,6 +11,7 @@ import com.mdx.ai.data.PersonaPreferences
 import com.mdx.ai.data.VisionRepository
 import com.mdx.ai.reminders.Notifications
 import com.mdx.ai.reminders.ReminderScheduler
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -25,7 +26,7 @@ class MdxApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         Notifications.createChannels(this)
-        container.reminderScheduler.scheduleAllSummaries()
+        runCatching { container.reminderScheduler.scheduleAllSummaries() }
     }
 }
 
@@ -41,7 +42,8 @@ class AppContainer(context: Context) {
 
     private val baseUrl: String = run {
         val raw = prefs.serverUrl().ifBlank { BuildConfig.BASE_URL }.trim()
-        if (raw.endsWith("/")) raw else "$raw/"
+        val withSlash = if (raw.endsWith("/")) raw else "$raw/"
+        if (withSlash.toHttpUrlOrNull() != null) withSlash else BuildConfig.BASE_URL
     }
 
     private val authInterceptor = Interceptor { chain ->
