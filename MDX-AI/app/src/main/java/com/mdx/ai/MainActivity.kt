@@ -91,6 +91,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
+            val app = application as? MdxApp
+            val startupError = app?.startupError
+            if (startupError != null) {
+                val text = startupError.stackTraceToString()
+                val crashFile = java.io.File(filesDir, "last_crash.txt")
+                runCatching { crashFile.writeText(text) }
+                showCrashScreen(crashFile, text)
+                return
+            }
             val crashFile = java.io.File(filesDir, "last_crash.txt")
             if (crashFile.exists() && crashFile.length() > 0) {
                 val crashText = runCatching { crashFile.readText() }.getOrDefault("(تعذر قراءة crash.txt)")

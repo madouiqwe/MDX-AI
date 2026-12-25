@@ -21,13 +21,24 @@ import java.util.concurrent.TimeUnit
 class MdxApp : Application() {
     lateinit var container: AppContainer
         private set
+    var startupError: Throwable? = null
+        private set
 
     override fun onCreate() {
         super.onCreate()
         installCrashHandler()
-        container = AppContainer(this)
-        Notifications.createChannels(this)
-        runCatching { container.reminderScheduler.scheduleAllSummaries() }
+        try {
+            container = AppContainer(this)
+            Notifications.createChannels(this)
+            runCatching { container.reminderScheduler.scheduleAllSummaries() }
+        } catch (t: Throwable) {
+            startupError = t
+            runCatching {
+                val text = t.stackTraceToString()
+                java.io.File(filesDir, "last_crash.txt").writeText(text)
+                java.io.File(cacheDir, "last_crash.txt").writeText(text)
+            }
+        }
     }
 
     private fun installCrashHandler() {
