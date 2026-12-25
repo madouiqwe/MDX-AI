@@ -61,8 +61,10 @@ class ReminderReceiver : BroadcastReceiver() {
         if (id <= 0L) return
         val reminder = container.goodsRepository.reminderById(id) ?: return
         if (!reminder.enabled) return
+        val snoozed = intent.getBooleanExtra(EXTRA_SNOOZED, false)
         val itemName = reminder.itemId?.let { container.goodsRepository.itemById(it)?.name }
         Notifications.postReminder(context, reminder, itemName)
+        if (snoozed) return
         val now = System.currentTimeMillis()
         val next = ReminderPlanner.nextAfterFire(reminder.triggerAt, reminder.repeatRule, now, ZoneId.systemDefault())
         if (next == null) {
@@ -117,9 +119,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val snoozeAt = ReminderPlanner.snooze(now)
         if (reminderId >= 0L) {
             container.goodsRepository.reminderById(reminderId)?.let { reminder ->
-                val updated = reminder.copy(triggerAt = snoozeAt, enabled = true)
-                container.goodsRepository.updateReminder(updated)
-                container.reminderScheduler.scheduleReminder(updated)
+                if (!reminder.enabled) return@let
+                // Schedule snooze as a separate one-shot alarm; keep the original reminder schedule intact.
+                container.reminderScheduler.scheduleReminderSnooze(reminder.id, snoozeAt)
             }
         } else if (slot in 0 until com.mdx.ai.data.PersonaPreferences.DEFAULT_SUMMARY_TIMES.size) {
             container.reminderScheduler.scheduleSummarySnooze(slot, snoozeAt)

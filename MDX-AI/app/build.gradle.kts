@@ -23,6 +23,8 @@ android {
             ?: "http://10.0.2.2:8080/"
         val serverUrl = if (rawServerUrl.endsWith("/")) rawServerUrl else "$rawServerUrl/"
         buildConfigField("String", "BASE_URL", "\"$serverUrl\"")
+        val apiToken = (project.findProperty("MDX_API_TOKEN") as? String)?.trim().orEmpty()
+        buildConfigField("String", "API_TOKEN", "\"$apiToken\"")
         vectorDrawables { useSupportLibrary = true }
     }
 

@@ -11,6 +11,7 @@ import com.mdx.ai.data.PersonaPreferences
 import com.mdx.ai.data.VisionRepository
 import com.mdx.ai.reminders.Notifications
 import com.mdx.ai.reminders.ReminderScheduler
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -38,8 +39,26 @@ class AppContainer(context: Context) {
 
     val prefs = PersonaPreferences(appContext)
 
+    private val baseUrl: String = run {
+        val raw = prefs.serverUrl().ifBlank { BuildConfig.BASE_URL }.trim()
+        if (raw.endsWith("/")) raw else "$raw/"
+    }
+
+    private val authInterceptor = Interceptor { chain ->
+        val token = BuildConfig.API_TOKEN.trim()
+        val request = if (token.isEmpty()) {
+            chain.request()
+        } else {
+            chain.request().newBuilder()
+                .header("Authorization", "Bearer $token")
+                .build()
+        }
+        chain.proceed(request)
+    }
+
     // Short timeouts: the worker is standing in a market with unstable internet.
     private val okHttp = OkHttpClient.Builder()
+        .addInterceptor(authInterceptor)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
@@ -47,7 +66,7 @@ class AppContainer(context: Context) {
         .build()
 
     private val retrofit = Retrofit.Builder()
-        .baseUrl(BuildConfig.BASE_URL)
+        .baseUrl(baseUrl)
         .client(okHttp)
         .addConverterFactory(GsonConverterFactory.create())
         .build()
@@ -59,6 +78,7 @@ class AppContainer(context: Context) {
 
     // Vision calls carry photos (base64) and need longer timeouts.
     private val visionOkHttp = OkHttpClient.Builder()
+        .addInterceptor(authInterceptor)
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
@@ -66,7 +86,7 @@ class AppContainer(context: Context) {
         .build()
 
     private val visionRetrofit = Retrofit.Builder()
-        .baseUrl(BuildConfig.BASE_URL)
+        .baseUrl(baseUrl)
         .client(visionOkHttp)
         .addConverterFactory(GsonConverterFactory.create())
         .build()

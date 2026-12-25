@@ -110,15 +110,33 @@ class ReminderScheduler(
         if (!reminder.enabled) { cancelReminder(reminder.id); return }
         val pi = pendingIntent(
             REQ_REMINDER + (reminder.id % 100_000L).toInt(),
-            alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminder.id)
+            alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminder.id, snoozed = false)
         )
         setAlarmCompat(reminder.triggerAt, pi)
+    }
+
+    fun scheduleReminderSnooze(reminderId: Long, triggerAtMillis: Long) {
+        val pi = pendingIntent(
+            REQ_REMINDER_SNOOZE + (reminderId % 100_000L).toInt(),
+            alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminderId, snoozed = true)
+        )
+        setAlarmCompat(triggerAtMillis, pi)
     }
 
     fun cancelReminder(reminderId: Long) {
         val pi = pendingIntent(
             REQ_REMINDER + (reminderId % 100_000L).toInt(),
-            alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminderId)
+            alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminderId, snoozed = false)
+        )
+        alarmManager.cancel(pi)
+        pi.cancel()
+        cancelReminderSnooze(reminderId)
+    }
+
+    fun cancelReminderSnooze(reminderId: Long) {
+        val pi = pendingIntent(
+            REQ_REMINDER_SNOOZE + (reminderId % 100_000L).toInt(),
+            alarmIntent(ReminderReceiver.ACTION_REMINDER, reminderId = reminderId, snoozed = true)
         )
         alarmManager.cancel(pi)
         pi.cancel()
@@ -148,7 +166,7 @@ class ReminderScheduler(
     /** Opens the system screen that lets the user allow exact alarms on Android 12+. */
     fun exactAlarmSettingsIntent(): Intent? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:$appContext")).apply {
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${appContext.packageName}")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         } else null
@@ -157,6 +175,7 @@ class ReminderScheduler(
         private const val REQ_SUMMARY = 100
         private const val REQ_SUMMARY_SNOOZE = 150
         private const val REQ_REMINDER = 200
+        private const val REQ_REMINDER_SNOOZE = 250
         const val REPEAT_DAILY = ReminderRepeat.DAILY
     }
 }

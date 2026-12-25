@@ -56,6 +56,7 @@ cd server
 Copy-Item .env.example .env
 # افتح .env وحطّ المفتاح متاعك:
 #   AI_API_KEY=...
+#   MDX_API_TOKEN=...                       (رمز سري اختياري يحمي السيرفر؛ إذا ضبطته لازم التطبيق يبعثه)
 #   AI_BASE_URL=https://api.openai.com/v1   (أي مزوّد متوافق مع OpenAI)
 #   AI_MODEL=gpt-4o-mini
 #   AI_VISION_MODEL=gpt-4o-mini             (موديل الرؤية لسلة التصوير، اختياري)
@@ -67,6 +68,7 @@ cd ..
 - السيرفر يقرا `.env` لوحده من مجلد `server/` (أو متغيّرات البيئة). `.env` مستثنى من Git.
 - للتأكد: افتح `http://localhost:8080/health` ← لازم يرد `{"status":"ok","service":"mdx-v3"}`.
 - إذا `AI_API_KEY` فارغة، السيرفر يخدم عادي في `/health` ويرد **503** على `/v1/chat` و`/v1/vision` (والتطبيق يسجّل الجملة في «للمراجعة»).
+- إذا ضبطت `MDX_API_TOKEN`، السيرفر يرفض أي طلب بدون `Authorization: Bearer <token>` (401). ابني التطبيق بنفس الرمز: `-PMDX_API_TOKEN=...` أو اكتبه في الإعدادات.
 - حزمة جاهزة للتوزيع: `.\gradlew.bat -p server build` ← `server/build/distributions/mdx-server-3.1.0.zip`.
 
 ### ربط الهاتف بالسيرفر

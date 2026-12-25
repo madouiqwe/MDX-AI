@@ -275,6 +275,7 @@ fun SettingsDialog(
         } else true
     }
     var factInput by rememberSaveable { mutableStateOf("") }
+    var serverUrlDraft by rememberSaveable(state.serverUrl) { mutableStateOf(state.serverUrl) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -290,6 +291,30 @@ fun SettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("الإعدادات", style = MaterialTheme.typography.titleLarge)
+
+                Text("السيرفر", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "عنوان السيرفر (للهاتف الحقيقي حط IP الحاسوب). خلّيه فارغ باش يستعمل العنوان الافتراضي.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = serverUrlDraft,
+                    onValueChange = { serverUrlDraft = it },
+                    label = { Text("عنوان السيرفر (http://...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = MaterialTheme.typography.bodyLarge
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.setServerUrl(serverUrlDraft) }) { Text("حفظ العنوان") }
+                    OutlinedButton(onClick = {
+                        serverUrlDraft = ""
+                        vm.setServerUrl("")
+                    }) { Text("استعمل الافتراضي") }
+                }
+
+                HorizontalDivider()
 
                 // ---- daily reminders
                 Text("التذكيرات اليومية", style = MaterialTheme.typography.titleMedium)

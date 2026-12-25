@@ -40,6 +40,9 @@ class PersonaPreferences(context: Context) {
     fun notificationAsked(): Boolean = prefs.getBoolean("notification_asked", false)
     fun setNotificationAsked() { prefs.edit().putBoolean("notification_asked", true).apply() }
 
+    fun serverUrl(): String = prefs.getString("server_url", "") ?: ""
+    fun setServerUrl(value: String) { prefs.edit().putString("server_url", value.trim()).apply() }
+
     companion object {
         const val SLOT_MORNING = 0
         const val SLOT_NOON = 1

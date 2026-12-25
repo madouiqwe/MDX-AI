@@ -1,6 +1,7 @@
 package com.mdx.server
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -25,9 +26,11 @@ data class ServerConfig(
     val model: String,
     val port: Int,
     val jsonMode: Boolean = true,
-    val visionModel: String = ""
+    val visionModel: String = "",
+    val apiToken: String = ""
 ) {
     val isConfigured: Boolean get() = !apiKey.isNullOrBlank()
+    val requiresToken: Boolean get() = apiToken.isNotBlank()
 
     companion object {
         fun fromEnv(env: (String) -> String? = DotEnv::get): ServerConfig {
@@ -38,7 +41,8 @@ data class ServerConfig(
                 model = model,
                 port = env("PORT")?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8080,
                 jsonMode = env("AI_JSON_MODE")?.trim()?.lowercase() != "false",
-                visionModel = env("AI_VISION_MODEL")?.trim()?.ifEmpty { null } ?: model
+                visionModel = env("AI_VISION_MODEL")?.trim()?.ifEmpty { null } ?: model,
+                apiToken = env("MDX_API_TOKEN")?.trim().orEmpty()
             )
         }
     }
@@ -110,6 +114,14 @@ fun Application.mdxModule(
         }
 
         post("/v1/chat") {
+            if (config.requiresToken) {
+                val auth = call.request.headers[HttpHeaders.Authorization]?.trim().orEmpty()
+                val expected = "Bearer ${config.apiToken}"
+                if (auth != expected) {
+                    call.respond(HttpStatusCode.Unauthorized, ApiError("Unauthorized"))
+                    return@post
+                }
+            }
             val engine = ai
             if (engine == null) {
                 call.respond(HttpStatusCode.ServiceUnavailable, ApiError("AI provider is not configured"))
@@ -148,6 +160,14 @@ fun Application.mdxModule(
         }
 
         post("/v1/vision") {
+            if (config.requiresToken) {
+                val auth = call.request.headers[HttpHeaders.Authorization]?.trim().orEmpty()
+                val expected = "Bearer ${config.apiToken}"
+                if (auth != expected) {
+                    call.respond(HttpStatusCode.Unauthorized, ApiError("Unauthorized"))
+                    return@post
+                }
+            }
             val engine = visionEngine
             if (engine == null) {
                 call.respond(HttpStatusCode.ServiceUnavailable, ApiError("AI vision provider is not configured"))
