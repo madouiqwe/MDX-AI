@@ -24,9 +24,26 @@ class MdxApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashHandler()
         container = AppContainer(this)
         Notifications.createChannels(this)
         runCatching { container.reminderScheduler.scheduleAllSummaries() }
+    }
+
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val text = buildString {
+                    append("time=").append(System.currentTimeMillis()).append('\n')
+                    append("thread=").append(thread.name).append('\n')
+                    append(throwable.stackTraceToString())
+                }
+                java.io.File(filesDir, "last_crash.txt").writeText(text)
+                java.io.File(cacheDir, "last_crash.txt").writeText(text)
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
     }
 }
 

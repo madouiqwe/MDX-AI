@@ -7,6 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -86,57 +90,100 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        speech = runCatching {
-            MdxSpeech(
-                context = this,
-                onText = { text -> vm.send(text, fromVoice = true) },
-                onError = { message ->
-                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                    vm.setListening(false)
-                },
-                onVoices = { },
-                onListeningChanged = { listening -> vm.setListening(listening) }
-            )
-        }.getOrNull()
-
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                vm.speech.collect { reply ->
-                    if (vm.state.value.voiceEnabled) speech?.speak(reply)
-                }
+        try {
+            val crashFile = java.io.File(filesDir, "last_crash.txt")
+            if (crashFile.exists() && crashFile.length() > 0) {
+                val crashText = runCatching { crashFile.readText() }.getOrDefault("(تعذر قراءة crash.txt)")
+                showCrashScreen(crashFile, crashText)
+                return
             }
-        }
 
-        setContent {
-            MdxTheme {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    val startTab = remember {
-                        if (intent?.getStringExtra(Notifications.EXTRA_OPEN_TAB) == "missing") 2 else 0
+            speech = runCatching {
+                MdxSpeech(
+                    context = this,
+                    onText = { text -> vm.send(text, fromVoice = true) },
+                    onError = { message ->
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                        vm.setListening(false)
+                    },
+                    onVoices = { },
+                    onListeningChanged = { listening -> vm.setListening(listening) }
+                )
+            }.getOrNull()
+
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    vm.speech.collect { reply ->
+                        if (vm.state.value.voiceEnabled) speech?.speak(reply)
                     }
-                    MdxAppRoot(
-                        vm = vm,
-                        initialTab = startTab,
-                        openMissingTick = openMissingTick.intValue,
-                        pendingRestore = pendingRestore,
-                        onConfirmRestore = { confirmRestore() },
-                        onCancelRestore = { pendingRestore = null },
-                        onMic = { onMicPressed() },
-                        onStopMic = { speech?.stopListening() },
-                        onShareList = { shareList() },
-                        onRequestNotifications = { requestNotifications() },
-                        onOpenNotificationSettings = { openNotificationSettings() },
-                        onOpenExactAlarmSettings = { openExactAlarmSettings() },
-                        onOpenBatterySettings = { openBatterySettings() },
-                        onExportBackup = { exportLauncher.launch("mdx-backup-${backupStamp()}.json") },
-                        onImportBackup = { importLauncher.launch(arrayOf("*/*")) },
-                        onTakePhoto = ::takeBasketPhoto,
-                        onPickPhoto = ::openGalleryPicker
-                    )
-                    LaunchedEffect(Unit) { maybeAskNotificationsOnce() }
+                }
+            }
+
+            setContent {
+                MdxTheme {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        val startTab = remember {
+                            if (intent?.getStringExtra(Notifications.EXTRA_OPEN_TAB) == "missing") 2 else 0
+                        }
+                        MdxAppRoot(
+                            vm = vm,
+                            initialTab = startTab,
+                            openMissingTick = openMissingTick.intValue,
+                            pendingRestore = pendingRestore,
+                            onConfirmRestore = { confirmRestore() },
+                            onCancelRestore = { pendingRestore = null },
+                            onMic = { onMicPressed() },
+                            onStopMic = { speech?.stopListening() },
+                            onShareList = { shareList() },
+                            onRequestNotifications = { requestNotifications() },
+                            onOpenNotificationSettings = { openNotificationSettings() },
+                            onOpenExactAlarmSettings = { openExactAlarmSettings() },
+                            onOpenBatterySettings = { openBatterySettings() },
+                            onExportBackup = { exportLauncher.launch("mdx-backup-${backupStamp()}.json") },
+                            onImportBackup = { importLauncher.launch(arrayOf("*/*")) },
+                            onTakePhoto = ::takeBasketPhoto,
+                            onPickPhoto = ::openGalleryPicker
+                        )
+                        LaunchedEffect(Unit) { maybeAskNotificationsOnce() }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            val text = runCatching { t.stackTraceToString() }.getOrDefault(t.toString())
+            runCatching { java.io.File(filesDir, "last_crash.txt").writeText(text) }
+            showCrashScreen(java.io.File(filesDir, "last_crash.txt"), text)
+        }
+    }
+
+    private fun showCrashScreen(file: java.io.File, text: String) {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val copy = Button(this).apply {
+            this.text = "انسخ/شارك الخطأ وجرّب تفتح"
+            setOnClickListener {
+                runCatching {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("mdx-crash", text))
+                    Toast.makeText(this@MainActivity, "تنسخ.", Toast.LENGTH_SHORT).show()
+                }
+                runCatching { file.delete() }
+                runCatching {
+                    val i = Intent(this@MainActivity, MainActivity::class.java)
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    startActivity(i)
                 }
             }
         }
+        val tv = TextView(this).apply {
+            this.text = "وقع خلل وقت فتح التطبيق. انسخ هذا النص وابعثه.\n\n$text\n\n(الملف: ${file.absolutePath})"
+            textSize = 13f
+            setTextIsSelectable(true)
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        val scroll = ScrollView(this).apply { addView(tv) }
+        root.addView(copy)
+        root.addView(scroll)
+        setContentView(root)
     }
 
     override fun onResume() {
